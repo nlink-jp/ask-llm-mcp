@@ -60,7 +60,7 @@ repository:
   refuses that by name, with a test that fails without the fix.
 - A call cancelled part-way through a 200 response's body was reported as a response that failed to decode
   (`upstream_error`, "decode response"): the body's read error was dropped. A cancellation there is now reported
-  as itself, and a failed read as a read failure; a test fails without the fix.
+  as itself; any other short read is handled as before. A test fails without the fix.
 - AGENTS.md and CLAUDE.md said closing stdin cancels the in-flight call. It never did: the server read its next line
   only after the running call returned, so EOF was noticed after it. They now say what happens: closing stdin answers
   every call that arrived first; `notifications/cancelled` is the cancellation.
