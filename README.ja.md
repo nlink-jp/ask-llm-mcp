@@ -131,6 +131,13 @@ make package    # build-all + バージョン付き zip + darwin notarize
 [`docs/en/ask-llm-mcp-rfp.md`](docs/en/ask-llm-mcp-rfp.md) — 承認済みの
 設計 RFP。スコープ判断の canonical source。
 
+MCP の新旧両方の時代を話します。2026-07-28 版（`server/discover` で探る
+クライアント）と、それより前の `initialize` の握手（2025-11-25・2025-06-18・
+2024-11-05）を、組織の共通モジュール [nlink-jp/mcp](https://github.com/nlink-jp/mcp)
+で話します。クライアントが呼び出しを取り消すと、送っている途中のエンドポイント
+への要求を止めます。パイプで流し込んだ要求には、入力の終わりで終了する前に
+すべて答えます。（[ADR-0001](docs/ja/adr/0001-mcp-through-nlink-jp-mcp.ja.md)）
+
 ## ライセンス
 
 MIT。[LICENSE](LICENSE) を参照。

@@ -59,6 +59,7 @@ Settings load order: built-in defaults → TOML file → env vars.
 
 ## Key dependencies
 
+- `github.com/nlink-jp/mcp` — the MCP protocol, both eras (organization ADR-030; ADR-0001)
 - Go stdlib `net/http` + `encoding/json` — OpenAI-compatible HTTP client
 - `github.com/nlink-jp/nlk/backoff` — retry backoff
 - `github.com/spf13/cobra` — CLI framework
@@ -68,9 +69,8 @@ Settings load order: built-in defaults → TOML file → env vars.
 
 - `cmd/` — cobra root command (flat, no subcommand), wires stdio server
 - `internal/config/` — TOML + env-var configuration (`[llm]` + `[log]`)
-- `internal/jsonrpc/` — JSON-RPC 2.0 message types
-- `internal/transport/` — line-delimited JSON stdio transport
-- `internal/mcpserver/` — MCP protocol: initialize / tools/list / tools/call
+- `internal/transport/` — holds stdin/stdout; framing is nlink-jp/mcp's
+- `internal/mcpserver/` — thin layer over nlink-jp/mcp's `server.ToolServer` (both MCP eras; ADR-0001)
 - `internal/toolerr/` — structured `{code, message, details}` errors
 - `internal/openai/` — OpenAI-compatible chat client (implements `Asker`)
 - `internal/tools/` — MCP tool handlers (`ask_llm.go`)
@@ -84,8 +84,9 @@ Settings load order: built-in defaults → TOML file → env vars.
   return immediately; only 429 / 5xx / transport errors retry.
 - **Reasoning stripping**: `<think>…</think>` / `<thinking>…</thinking>`
   removed from `message.content`; `reasoning_content` never read.
-- **Context cancel**: closing stdin cancels the parent context and aborts
-  in-flight calls (MCP 2024-11-05 has no protocol-level cancel notification).
+- **Cancellation**: `notifications/cancelled` cancels the call and the
+  request in flight (ADR-0001); SIGINT/SIGTERM cancel every call. Closing
+  stdin is not a cancellation: the calls that arrived are answered first.
 - **One instance = one model**: model/endpoint is fixed by config; expose
   more backends by running several servers with different `-c` files.
 

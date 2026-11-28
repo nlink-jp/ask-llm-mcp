@@ -132,6 +132,14 @@ See [`docs/en/ask-llm-mcp-rfp.md`](docs/en/ask-llm-mcp-rfp.md) /
 [`docs/ja/ask-llm-mcp-rfp.ja.md`](docs/ja/ask-llm-mcp-rfp.ja.md) — the
 approved design RFP and canonical source for scope decisions.
 
+The server speaks both eras of the MCP protocol: the 2026-07-28 revision
+(clients that probe with `server/discover`) and the earlier `initialize`
+handshake (2025-11-25, 2025-06-18, 2024-11-05), through the organization's
+module [nlink-jp/mcp](https://github.com/nlink-jp/mcp). A client that cancels a
+call stops the request to the endpoint in flight. Requests piped in are all
+answered before the server exits at end of input.
+([ADR-0001](docs/en/adr/0001-mcp-through-nlink-jp-mcp.md))
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

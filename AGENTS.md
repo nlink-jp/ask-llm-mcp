@@ -12,7 +12,8 @@ shell access.
 Generalized from `ask-gemini-mcp`: the MCP skeleton is shared; the
 backend is unified on the OpenAI-compatible protocol, so there is **no
 genai / Google Cloud dependency**. Dependencies: `cobra`, `nlink-jp/toml`
-(strict: an unknown key is an error), `nlink-jp/nlk` (backoff).
+(strict: an unknown key is an error), `nlink-jp/nlk` (backoff), `nlink-jp/mcp`
+(the MCP protocol, both eras; ADR-0001).
 
 ## Build & test
 
@@ -33,9 +34,8 @@ Never `go build` directly — always `make build` (outputs to `dist/`).
 
 - `cmd/` — cobra root command (flat, no subcommand); wires the stdio server
 - `internal/config/` — TOML + env-var config (`[llm]` + `[log]`); strict decode
-- `internal/jsonrpc/` — JSON-RPC 2.0 message types
-- `internal/transport/` — line-delimited JSON stdio transport
-- `internal/mcpserver/` — MCP protocol: initialize / tools/list / tools/call
+- `internal/transport/` — holds stdin/stdout; framing is nlink-jp/mcp's
+- `internal/mcpserver/` — thin layer over nlink-jp/mcp's `server.ToolServer` (both MCP eras; ADR-0001)
 - `internal/toolerr/` — structured `{code, message, details}` errors
 - `internal/openai/` — OpenAI-compatible HTTP client (implements `tools.Asker`)
 - `internal/tools/` — MCP tool handlers (`ask_llm.go`)
@@ -63,8 +63,17 @@ are pointers (nil = omitted from the request).
 - **Reasoning stripping**: `<think>…</think>` / `<thinking>…</thinking>`
   blocks are removed from `message.content`; `reasoning_content` is never
   read.
-- **Context cancel**: closing stdin cancels the parent context and aborts
-  in-flight calls (MCP 2024-11-05 has no protocol-level cancel).
+- **Cancellation is `notifications/cancelled`** (ADR-0001): the module
+  cancels the call's ctx, the request in flight stops, no retry follows,
+  and the call gets no answer. Closing stdin is not a cancellation: at EOF
+  every call that arrived is answered first.
+- **The MCP protocol is nlink-jp/mcp's** (ADR-0001, organization ADR-030
+  §6). Nothing outside the module handles `initialize` or
+  `server/discover`; the e2e harness opens the binary with the module's
+  `client`. An unknown tool is -32602 — the module's rule.
+- **Each call is logged** (`tool call begin` / `ok` / `failed` with
+  latency) by `internal/mcpserver`'s `call`; keep it there when the layer
+  changes.
 - **e2e retry cost**: the retry backoff is 2s–30s in production; tests set
   `Client.backoffBase/backoffMax` to 1ms to stay fast.
 - **Every tool schema is closed** (`additionalProperties: false`, organization
