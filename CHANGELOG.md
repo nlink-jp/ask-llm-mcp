@@ -52,6 +52,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- A call cancelled part-way through a response was reported as a response
+  that failed to decode; it is now the cancellation.
 - A declared argument spelt in another case (`Prompt` for `prompt`) was taken
   and sent to the model; `ask_llm` now refuses it by name (organization
   ADR-021 §4).
