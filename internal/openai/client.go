@@ -229,7 +229,16 @@ func (c *Client) attempt(ctx context.Context, payload []byte) (string, bool, err
 	}
 	defer resp.Body.Close()
 
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxRespBytes))
+	data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxRespBytes))
+	// A body cut off by a cancellation is the cancellation, not a response
+	// that failed to decode (server-migration §5).
+	if ctx.Err() != nil {
+		return "", false, ctxToolErr(ctx.Err())
+	}
+	if readErr != nil {
+		return "", true, toolerr.New(toolerr.CodeUpstreamError,
+			fmt.Sprintf("read response from %s: %v", c.baseURL, readErr))
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500

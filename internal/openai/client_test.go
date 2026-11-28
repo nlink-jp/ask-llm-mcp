@@ -264,3 +264,33 @@ func TestAsk_ConnectionRefusedHintsAtServer(t *testing.T) {
 		t.Errorf("error should hint the server is unreachable: %v", err)
 	}
 }
+
+// A call cancelled part-way through a 200 body is the cancellation, not a
+// response that failed to decode, and it is not retried (server-migration
+// §5: a later stage, part-way through a body).
+func TestACancellationMidBodyIsTheCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var requests int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requests, 1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"par`))
+		w.(http.Flusher).Flush()
+		// Long enough for the client to have the headers and be reading the
+		// body: the cancellation lands part-way through it.
+		time.Sleep(200 * time.Millisecond)
+		cancel() // the caller gives up while the body streams
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL, Options{})
+	_, err := c.Ask(ctx, "hello")
+	var te *toolerr.Error
+	if !errors.As(err, &te) || te.Code != toolerr.CodeUpstreamTimeout || !strings.Contains(te.Message, "cancelled") {
+		t.Fatalf("err = %v, want the cancellation", err)
+	}
+	if n := atomic.LoadInt32(&requests); n != 1 {
+		t.Errorf("%d requests; a cancelled call is not retried", n)
+	}
+}
