@@ -229,15 +229,12 @@ func (c *Client) attempt(ctx context.Context, payload []byte) (string, bool, err
 	}
 	defer resp.Body.Close()
 
-	data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxRespBytes))
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxRespBytes))
 	// A body cut off by a cancellation is the cancellation, not a response
-	// that failed to decode (server-migration §5).
+	// that failed to decode (server-migration §5). Any other short read is
+	// left to the status and decode checks below, as before.
 	if ctx.Err() != nil {
 		return "", false, ctxToolErr(ctx.Err())
-	}
-	if readErr != nil {
-		return "", true, toolerr.New(toolerr.CodeUpstreamError,
-			fmt.Sprintf("read response from %s: %v", c.baseURL, readErr))
 	}
 
 	if resp.StatusCode != http.StatusOK {
