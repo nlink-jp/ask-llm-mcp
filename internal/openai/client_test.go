@@ -294,3 +294,29 @@ func TestACancellationMidBodyIsTheCancellation(t *testing.T) {
 		t.Errorf("%d requests; a cancelled call is not retried", n)
 	}
 }
+
+// A 4xx whose body is cut short keeps its status and is not retried: only a
+// cancellation changes how a short read is handled.
+func TestAsk_HTTP400WithAShortBodyKeepsItsStatus(t *testing.T) {
+	var requests int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requests, 1)
+		w.Header().Set("Content-Length", "1000") // more than is sent
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"bad`))
+		w.(http.Flusher).Flush()
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = conn.Close() // the body ends early
+		}
+	}))
+	defer srv.Close()
+	_, err := newTestClient(t, srv.URL, Options{}).Ask(context.Background(), "hello")
+	var te *toolerr.Error
+	if !errors.As(err, &te) || te.Code != toolerr.CodeUpstreamError || te.Details["status"] != http.StatusBadRequest {
+		t.Fatalf("err = %v (details %v), want upstream_error with status 400", err, te)
+	}
+	if n := atomic.LoadInt32(&requests); n != 1 {
+		t.Errorf("%d requests; a 4xx is not retried", n)
+	}
+}
