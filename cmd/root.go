@@ -9,7 +9,7 @@ package cmd
 
 import (
 	"context"
-	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -92,7 +92,7 @@ func run(cmd *cobra.Command, args []string) error {
 		Level: logLevel(cfg.Log.Level),
 	}))
 
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, cancel := notifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
 	client, err := openai.New(openai.Options{
@@ -115,17 +115,26 @@ func run(cmd *cobra.Command, args []string) error {
 		"auth", cfg.LLM.APIKey != "",
 		"request_timeout_s", cfg.LLM.RequestTimeout)
 
-	tr := transport.NewStdioTransport(os.Stdin, os.Stdout)
+	srv := newServer(transport.NewStdioTransport(serveStdin, serveStdout), logger, client)
+	// Serve returns nil for EOF and for a signal's cancellation.
+	return srv.Serve(ctx)
+}
+
+// notifyContext is signal.NotifyContext, and serveStdin and serveStdout the
+// process's streams; tests stand in for them.
+var (
+	notifyContext           = signal.NotifyContext
+	serveStdin    io.Reader = os.Stdin
+	serveStdout   io.Writer = os.Stdout
+)
+
+// newServer builds the MCP server that run serves. It is the only place in
+// this package that constructs one, so a test that drives it sees what the
+// binary answers.
+func newServer(tr *transport.StdioTransport, logger *slog.Logger, asker tools.Asker) *mcpserver.Server {
 	srv := mcpserver.New("ask-llm-mcp", serverVersion, tr, logger)
-	for _, r := range tools.Registry(client) {
+	for _, r := range tools.Registry(asker) {
 		srv.RegisterTool(r.Tool, r.Handler)
 	}
-
-	if err := srv.Serve(ctx); err != nil {
-		if errors.Is(err, context.Canceled) {
-			return nil
-		}
-		return err
-	}
-	return nil
+	return srv
 }

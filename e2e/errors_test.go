@@ -4,9 +4,12 @@ package e2e
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nlink-jp/mcp"
 )
 
 // TestErrors_EmptyPromptReturnsStructuredInvalidArguments confirms the
@@ -14,7 +17,6 @@ import (
 // handler must reject before the request ever touches the upstream.
 func TestErrors_EmptyPromptReturnsStructuredInvalidArguments(t *testing.T) {
 	h := Start(t)
-	mustInit(t, h)
 
 	text, isErr, err := h.CallTool("ask_llm", map[string]any{
 		"prompt": "   ",
@@ -45,15 +47,12 @@ func TestErrors_EmptyPromptReturnsStructuredInvalidArguments(t *testing.T) {
 // reaches the wire correctly.
 func TestErrors_UnknownToolReturnsRPCError(t *testing.T) {
 	h := Start(t)
-	mustInit(t, h)
 
 	_, _, err := h.CallTool("no_such_tool", map[string]any{"x": 1}, 5*time.Second)
-	if err == nil {
-		t.Fatal("expected RPC error for unknown tool")
-	}
-	if !strings.Contains(err.Error(), "method not found") &&
-		!strings.Contains(err.Error(), "unknown tool") {
-		t.Errorf("unexpected error wording: %v", err)
+	// An unknown tool is the protocol layer's -32602 (nlink-jp/mcp).
+	var e *mcp.Error
+	if !errors.As(err, &e) || e.Code != -32602 {
+		t.Fatalf("err = %v, want a -32602 protocol error", err)
 	}
 }
 
@@ -65,7 +64,6 @@ func TestErrors_TimeoutForcesUpstreamTimeout(t *testing.T) {
 	h := StartWithServer(t, url, map[string]string{
 		"ASK_LLM_REQUEST_TIMEOUT": "1",
 	})
-	mustInit(t, h)
 
 	text, isErr, err := h.CallTool("ask_llm", map[string]any{
 		"prompt": "this will time out",
@@ -84,17 +82,5 @@ func TestErrors_TimeoutForcesUpstreamTimeout(t *testing.T) {
 	}
 	if payload.Code != "upstream_timeout" {
 		t.Errorf("code = %q, want upstream_timeout", payload.Code)
-	}
-}
-
-// mustInit drives the MCP initialize handshake before exercising any
-// tool call.
-func mustInit(t *testing.T, h *Harness) {
-	t.Helper()
-	if _, err := h.Call("initialize", map[string]any{
-		"protocolVersion": "2024-11-05",
-		"capabilities":    map[string]any{},
-	}, 10*time.Second); err != nil {
-		t.Fatalf("initialize: %v", err)
 	}
 }
