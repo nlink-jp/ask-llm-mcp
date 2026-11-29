@@ -10,13 +10,14 @@
 package tools
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
+	"log/slog"
 	"strings"
+	"time"
 
-	"github.com/nlink-jp/ask-llm-mcp/internal/mcpserver"
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/ask-llm-mcp/internal/toolerr"
 )
 
@@ -46,18 +47,18 @@ const askLLMDescription = `Ask a local (or OpenAI-compatible) LLM for a second o
 	`Stateless: each call is independent. Include any context needed in the prompt itself.`
 
 // AskLLMTool returns the MCP tool descriptor.
-func AskLLMTool() mcpserver.Tool {
-	return mcpserver.Tool{
+func AskLLMTool() mcptool.Tool {
+	return mcptool.Tool{
 		Name:        "ask_llm",
 		Description: askLLMDescription,
 		InputSchema: askLLMInputSchema,
 	}
 }
 
-// Registration is one tool: its descriptor and the handler behind it.
+// Registration is one tool: its descriptor and how it registers.
 type Registration struct {
-	Tool    mcpserver.Tool
-	Handler mcpserver.ToolHandler
+	Tool     mcptool.Tool
+	Register func(ms *mcptool.Server, logger *slog.Logger) error
 }
 
 // Registry is every tool this server exposes. cmd registers from this list and
@@ -68,44 +69,46 @@ type Registration struct {
 // asker may be nil when only the descriptors are wanted (the arch test does
 // that); handlers are not invoked by tools/list.
 func Registry(asker Asker) []Registration {
-	return []Registration{
-		{Tool: AskLLMTool(), Handler: AskLLMHandler(asker)},
-	}
+	return []Registration{{
+		Tool: AskLLMTool(),
+		Register: func(ms *mcptool.Server, logger *slog.Logger) error {
+			return mcptool.Add(ms, AskLLMTool(), answered(logger, "ask_llm", AskLLMHandler(asker)))
+		},
+	}}
 }
 
-// askLLMArgs is the JSON shape of the tool arguments. Decoded strictly
-// (unknown fields rejected) so a misspelled key surfaces as an
-// invalid_arguments error rather than being silently ignored
-// (feedback_strict_json_decode.md).
+// askLLMArgs is the JSON shape of the tool arguments. mcptool decodes them
+// strictly before the handler runs: an unknown name, a name in another case
+// and a wrong type are refused by name, never ignored (organization ADR-021
+// §4, ADR-0002).
 type askLLMArgs struct {
 	Prompt string `json:"prompt"`
 }
 
-// AskLLMHandler returns an MCP tool handler bound to asker. Wire the
-// returned function into mcpserver via RegisterTool.
-func AskLLMHandler(asker Asker) mcpserver.ToolHandler {
-	return func(ctx context.Context, raw json.RawMessage) (string, error) {
-		var args askLLMArgs
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&args); err != nil {
-			return "", toolerr.New(toolerr.CodeInvalidArguments, "invalid arguments: "+err.Error())
+// AskLLMHandler returns the handler bound to asker: it refuses an empty
+// prompt by name and returns the model's answer as it came.
+func AskLLMHandler(asker Asker) func(ctx context.Context, a askLLMArgs) (string, error) {
+	return func(ctx context.Context, a askLLMArgs) (string, error) {
+		if strings.TrimSpace(a.Prompt) == "" {
+			return "", mcptool.NewError(toolerr.CodeInvalidArguments, "prompt must not be empty").With("argument", "prompt")
 		}
-		// encoding/json matches names case-insensitively; the schema does
-		// not, so "Prompt" is refused by name rather than read as prompt
-		// (organization ADR-021 §4).
-		var names map[string]json.RawMessage
-		if json.Unmarshal(raw, &names) == nil {
-			declared := argNames(&args)
-			for n := range names {
-				if !declared(n) {
-					return "", toolerr.New(toolerr.CodeInvalidArguments, fmt.Sprintf("invalid arguments: json: unknown field %q", n))
-				}
-			}
+		return asker.Ask(ctx, a.Prompt)
+	}
+}
+
+// answered turns a handler's answer into one plain text block, and logs each
+// call with its latency: begin at Debug, the outcome at Info.
+func answered[A any](logger *slog.Logger, name string, h func(context.Context, A) (string, error)) func(context.Context, A) (any, error) {
+	return func(ctx context.Context, a A) (any, error) {
+		start := time.Now()
+		logger.Debug("tool call begin", "tool", name)
+		out, err := h(ctx, a)
+		latency := time.Since(start).Round(time.Millisecond)
+		if err != nil {
+			logger.Info("tool call failed", "tool", name, "latency", latency, "err", err)
+			return nil, err
 		}
-		if strings.TrimSpace(args.Prompt) == "" {
-			return "", toolerr.New(toolerr.CodeInvalidArguments, "prompt must not be empty")
-		}
-		return asker.Ask(ctx, args.Prompt)
+		logger.Info("tool call ok", "tool", name, "latency", latency, "bytes", len(out))
+		return mcptool.Text(out), nil
 	}
 }

@@ -1,68 +1,15 @@
 package toolerr
 
-import (
-	"errors"
-	"fmt"
-	"testing"
-)
+import "testing"
 
-func TestError_Error_FormatsCodeAndMessage(t *testing.T) {
-	cases := []struct {
-		in   *Error
-		want string
-	}{
-		{New("c", "m"), "c: m"},
-		{New("c", ""), "c"},
-	}
-	for _, tc := range cases {
-		if got := tc.in.Error(); got != tc.want {
-			t.Errorf("Error() = %q, want %q", got, tc.want)
+// Every code is a distinct, non-empty slug: a duplicate would make two
+// failures indistinguishable to a client that branches on the code.
+func TestCodesAreDistinct(t *testing.T) {
+	seen := map[string]bool{}
+	for _, c := range []string{CodeInvalidArguments, CodeMissingArgument, CodeUpstreamError, CodeUpstreamTimeout, CodeInternalError} {
+		if c == "" || seen[c] {
+			t.Errorf("code %q is empty or repeated", c)
 		}
-	}
-}
-
-func TestError_Is_MatchesByCodeIgnoringMessage(t *testing.T) {
-	sentinel := New(CodeInvalidArguments, "")
-	concrete := New(CodeInvalidArguments, "prompt must not be empty").
-		WithDetails(map[string]any{"prompt": ""})
-
-	if !errors.Is(concrete, sentinel) {
-		t.Fatalf("errors.Is(concrete, sentinel) = false, want true")
-	}
-
-	other := New(CodeUpstreamError, "")
-	if errors.Is(concrete, other) {
-		t.Fatalf("errors.Is(concrete, other) = true, want false")
-	}
-}
-
-func TestError_Is_WrappedByFmtErrorf(t *testing.T) {
-	concrete := New(CodeUpstreamTimeout, "deadline exceeded")
-	wrapped := fmt.Errorf("call gemini: %w", concrete)
-
-	if !errors.Is(wrapped, New(CodeUpstreamTimeout, "")) {
-		t.Fatalf("errors.Is unwrap chain failed for %T", wrapped)
-	}
-}
-
-func TestNewf_FormatsMessage(t *testing.T) {
-	e := Newf(CodeInvalidArguments, "field %q empty", "prompt")
-	if e.Message != `field "prompt" empty` {
-		t.Errorf("message = %q, want %q", e.Message, `field "prompt" empty`)
-	}
-	if e.Code != CodeInvalidArguments {
-		t.Errorf("code = %q, want %q", e.Code, CodeInvalidArguments)
-	}
-}
-
-func TestWithDetails_DoesNotMutateOriginal(t *testing.T) {
-	base := New(CodeUpstreamError, "x")
-	withD := base.WithDetails(map[string]any{"reason": "content_filter"})
-
-	if base.Details != nil {
-		t.Errorf("base mutated: %v", base.Details)
-	}
-	if got := withD.Details["reason"]; got != "content_filter" {
-		t.Errorf("withD reason = %v, want content_filter", got)
+		seen[c] = true
 	}
 }

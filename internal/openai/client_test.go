@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/ask-llm-mcp/internal/toolerr"
 )
 
@@ -174,7 +176,7 @@ func TestAsk_EmptyContentIsUpstreamError(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := newTestClient(t, srv.URL+"/v1", Options{})
-	if _, err := c.Ask(context.Background(), "q"); !errors.Is(err, toolerr.New(toolerr.CodeUpstreamError, "")) {
+	if _, err := c.Ask(context.Background(), "q"); !errors.Is(err, mcptool.NewError(toolerr.CodeUpstreamError, "")) {
 		t.Errorf("want upstream_error, got %v", err)
 	}
 }
@@ -185,7 +187,7 @@ func TestAsk_NoChoicesIsUpstreamError(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := newTestClient(t, srv.URL+"/v1", Options{})
-	if _, err := c.Ask(context.Background(), "q"); !errors.Is(err, toolerr.New(toolerr.CodeUpstreamError, "")) {
+	if _, err := c.Ask(context.Background(), "q"); !errors.Is(err, mcptool.NewError(toolerr.CodeUpstreamError, "")) {
 		t.Errorf("want upstream_error, got %v", err)
 	}
 }
@@ -200,7 +202,7 @@ func TestAsk_HTTP401NotRetried(t *testing.T) {
 	defer srv.Close()
 	c := newTestClient(t, srv.URL+"/v1", Options{APIKey: "bad"})
 	_, err := c.Ask(context.Background(), "q")
-	if !errors.Is(err, toolerr.New(toolerr.CodeUpstreamError, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeUpstreamError, "")) {
 		t.Errorf("want upstream_error, got %v", err)
 	}
 	if got := calls.Load(); got != 1 {
@@ -244,7 +246,7 @@ func TestAsk_ContextTimeoutIsUpstreamTimeout(t *testing.T) {
 	c := newTestClient(t, srv.URL+"/v1", Options{})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
-	if _, err := c.Ask(ctx, "q"); !errors.Is(err, toolerr.New(toolerr.CodeUpstreamTimeout, "")) {
+	if _, err := c.Ask(ctx, "q"); !errors.Is(err, mcptool.NewError(toolerr.CodeUpstreamTimeout, "")) {
 		t.Errorf("want upstream_timeout, got %v", err)
 	}
 }
@@ -257,7 +259,7 @@ func TestAsk_ConnectionRefusedHintsAtServer(t *testing.T) {
 
 	c := newTestClient(t, url+"/v1", Options{})
 	_, err := c.Ask(context.Background(), "q")
-	if !errors.Is(err, toolerr.New(toolerr.CodeUpstreamError, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeUpstreamError, "")) {
 		t.Errorf("want upstream_error, got %v", err)
 	}
 	if !strings.Contains(err.Error(), "is the server running") {
@@ -286,7 +288,7 @@ func TestACancellationMidBodyIsTheCancellation(t *testing.T) {
 	defer srv.Close()
 	c := newTestClient(t, srv.URL, Options{})
 	_, err := c.Ask(ctx, "hello")
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodeUpstreamTimeout || !strings.Contains(te.Message, "cancelled") {
 		t.Fatalf("err = %v, want the cancellation", err)
 	}
@@ -312,7 +314,7 @@ func TestAsk_HTTP400WithAShortBodyKeepsItsStatus(t *testing.T) {
 	}))
 	defer srv.Close()
 	_, err := newTestClient(t, srv.URL, Options{}).Ask(context.Background(), "hello")
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodeUpstreamError || te.Details["status"] != http.StatusBadRequest {
 		t.Fatalf("err = %v (details %v), want upstream_error with status 400", err, te)
 	}

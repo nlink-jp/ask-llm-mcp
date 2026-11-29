@@ -26,6 +26,8 @@ import (
 
 	"github.com/nlink-jp/nlk/backoff"
 
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/ask-llm-mcp/internal/toolerr"
 )
 
@@ -173,7 +175,7 @@ func (c *Client) Ask(ctx context.Context, prompt string) (string, error) {
 		Stream:      false,
 	})
 	if err != nil {
-		return "", toolerr.New(toolerr.CodeInternalError, "marshal request: "+err.Error())
+		return "", mcptool.NewError(toolerr.CodeInternalError, "marshal request: "+err.Error())
 	}
 
 	bo := backoff.New(
@@ -209,7 +211,7 @@ func (c *Client) Ask(ctx context.Context, prompt string) (string, error) {
 func (c *Client) attempt(ctx context.Context, payload []byte) (string, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return "", false, toolerr.New(toolerr.CodeInternalError, "build request: "+err.Error())
+		return "", false, mcptool.NewError(toolerr.CodeInternalError, "build request: "+err.Error())
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if c.apiKey != "" {
@@ -224,7 +226,7 @@ func (c *Client) attempt(ctx context.Context, payload []byte) (string, bool, err
 		}
 		// Other transport errors (connection refused, reset, EOF) may be
 		// transient — the local server could still be starting up.
-		return "", true, toolerr.New(toolerr.CodeUpstreamError,
+		return "", true, mcptool.NewError(toolerr.CodeUpstreamError,
 			fmt.Sprintf("request to %s failed: %v (is the server running and reachable?)", c.baseURL, err))
 	}
 	defer resp.Body.Close()
@@ -239,34 +241,34 @@ func (c *Client) attempt(ctx context.Context, payload []byte) (string, bool, err
 
 	if resp.StatusCode != http.StatusOK {
 		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
-		return "", retryable, toolerr.New(toolerr.CodeUpstreamError, upstreamMessage(resp.StatusCode, data)).
+		return "", retryable, mcptool.NewError(toolerr.CodeUpstreamError, upstreamMessage(resp.StatusCode, data)).
 			WithDetails(map[string]any{"status": resp.StatusCode})
 	}
 
 	var cr chatResponse
 	if err := json.Unmarshal(data, &cr); err != nil {
-		return "", false, toolerr.New(toolerr.CodeUpstreamError, "decode response: "+err.Error())
+		return "", false, mcptool.NewError(toolerr.CodeUpstreamError, "decode response: "+err.Error())
 	}
 	if cr.Error != nil && cr.Error.Message != "" {
-		return "", false, toolerr.New(toolerr.CodeUpstreamError, "upstream error: "+cr.Error.Message)
+		return "", false, mcptool.NewError(toolerr.CodeUpstreamError, "upstream error: "+cr.Error.Message)
 	}
 	if len(cr.Choices) == 0 {
-		return "", false, toolerr.New(toolerr.CodeUpstreamError, "no choices in response")
+		return "", false, mcptool.NewError(toolerr.CodeUpstreamError, "no choices in response")
 	}
 	text := strings.TrimSpace(stripReasoning(cr.Choices[0].Message.Content))
 	if text == "" {
-		return "", false, toolerr.New(toolerr.CodeUpstreamError, "empty response from model")
+		return "", false, mcptool.NewError(toolerr.CodeUpstreamError, "empty response from model")
 	}
 	return text, false, nil
 }
 
 // ctxToolErr maps a context error to a structured upstream_timeout.
-func ctxToolErr(err error) *toolerr.Error {
+func ctxToolErr(err error) *mcptool.Error {
 	if errors.Is(err, context.Canceled) {
-		return toolerr.New(toolerr.CodeUpstreamTimeout, "LLM call cancelled").
+		return mcptool.NewError(toolerr.CodeUpstreamTimeout, "LLM call cancelled").
 			WithDetails(map[string]any{"cause": err.Error()})
 	}
-	return toolerr.New(toolerr.CodeUpstreamTimeout, "LLM call exceeded per-request timeout").
+	return mcptool.NewError(toolerr.CodeUpstreamTimeout, "LLM call exceeded per-request timeout").
 		WithDetails(map[string]any{"cause": err.Error()})
 }
 

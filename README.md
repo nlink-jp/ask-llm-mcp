@@ -98,8 +98,10 @@ blocks (DeepSeek-R1, Qwen QwQ, …) is stripped; reasoning delivered in a
 separate `reasoning_content` field is not surfaced.
 
 Failures return a structured `{code, message, details}` error with
-`isError: true`. Codes: `invalid_arguments`, `upstream_error`,
-`upstream_timeout`, `internal_error`.
+`isError: true`. Codes: `invalid_arguments` and `missing_argument` (naming the
+argument in `details.argument`), `upstream_error`, `upstream_timeout`,
+`internal_error`. Arguments are decoded strictly: an unknown name, a name in
+another case or a wrong type is refused, never ignored.
 
 ## Build & test
 

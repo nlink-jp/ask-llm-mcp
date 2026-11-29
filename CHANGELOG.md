@@ -6,6 +6,30 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Changed
+
+- **The MCP tool runs on the organization's tool-conventions module,
+  nlink-jp/mcptool** (ADR-0002, organization ADR-031): arguments are decoded
+  before the tool runs, the server is run by mcptool's `serve.Run`, and the
+  error type is mcptool's. What a client sees:
+  - **Argument errors name the argument** in `details.argument`. A `prompt`
+    left out (or `null`) is `missing_argument`, worded `missing required
+    argument "prompt"` (it was `invalid_arguments`, "prompt must not be
+    empty"); an empty or blank one stays `invalid_arguments` with today's
+    message. An unknown name, a name in another case or a wrong type is
+    worded `unknown argument "…"` / `argument "…" must be …` (in place of
+    `invalid arguments: json: …`).
+  - `<`, `>` and `&` in error texts arrive unescaped (the upstream's error
+    text, the names an error quotes). The values are the same; the answer
+    was plain text before and is now.
+  - With several problems in one call, the first one reported may change
+    (unknown → missing → type).
+
+### Fixed
+
+- An error with no code came back as unstructured plain text. It is
+  `internal_error` JSON.
+
 ## [0.3.0] - 2026-11-28
 
 ### Added

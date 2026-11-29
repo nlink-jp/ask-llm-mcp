@@ -16,9 +16,8 @@ import (
 // is asserted over without anyone remembering to extend this file.
 //
 // Both halves of the contract are real in this server and each is tested: the
-// schema stops the typo at the client, and the handler's
-// DisallowUnknownFields stops it at the server
-// (TestAskLLMHandler_RejectsUnknownField).
+// schema stops the typo at the client, and mcptool's decoding stops it at the
+// server (TestRefusalsAreAnsweredWhole).
 func TestEveryToolSchemaIsClosed(t *testing.T) {
 	registry := Registry(nil)
 	// Vacuity guard: with an empty list every assertion below passes without
@@ -66,7 +65,7 @@ func TestRegistryProvidesAHandlerPerTool(t *testing.T) {
 		if r.Tool.Name == "" {
 			t.Error("a registration has no tool name")
 		}
-		if r.Handler == nil {
+		if r.Register == nil {
 			t.Errorf("tool %q has no handler", r.Tool.Name)
 		}
 	}

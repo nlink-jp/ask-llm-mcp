@@ -1,11 +1,16 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/tooltest"
 
 	"github.com/nlink-jp/ask-llm-mcp/internal/toolerr"
 )
@@ -21,89 +26,95 @@ func (f *fakeAsker) Ask(ctx context.Context, prompt string) (string, error) {
 	return f.reply, f.err
 }
 
-func TestAskLLMHandler_SuccessPassesPrompt(t *testing.T) {
-	fa := &fakeAsker{reply: "hello back"}
-	h := AskLLMHandler(fa)
-
-	out, err := h(context.Background(), json.RawMessage(`{"prompt":"hi llm"}`))
-	if err != nil {
-		t.Fatalf("handler error: %v", err)
+// serverOver builds the MCP server cmd builds, over asker, logging into log.
+func serverOver(asker Asker, log *bytes.Buffer) tooltest.NewServer {
+	return func(t testing.TB) *mcptool.Server {
+		logger := slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelInfo}))
+		ms, err := mcptool.New(mcptool.Info{Name: "ask-llm-mcp", Version: "test"}, mcptool.Options{Logger: logger})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range Registry(asker) {
+			if err := r.Register(ms, logger); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return ms
 	}
-	if out != "hello back" {
-		t.Errorf("output = %q, want hello back", out)
+}
+
+// call sends one ask_llm call and returns its text and isError.
+func call(t *testing.T, asker Asker, args string) (string, bool) {
+	t.Helper()
+	var log bytes.Buffer
+	res := tooltest.Call(t, tooltest.Open(t, serverOver(asker, &log)), "ask_llm", args)
+	var block struct{ Text string }
+	if len(res.Content) != 1 || json.Unmarshal(res.Content[0], &block) != nil {
+		t.Fatalf("content = %s", res.Content)
+	}
+	return block.Text, res.IsError
+}
+
+// The answer comes back as one plain text block, exactly as the model gave
+// it, and the call is logged with its outcome.
+func TestTheAnswerComesBackAsIs(t *testing.T) {
+	fa := &fakeAsker{reply: "hello <back> & \"more\""}
+	var log bytes.Buffer
+	res := tooltest.Call(t, tooltest.Open(t, serverOver(fa, &log)), "ask_llm", `{"prompt":"hi llm"}`)
+	var block struct{ Type, Text string }
+	if res.IsError || len(res.Content) != 1 || json.Unmarshal(res.Content[0], &block) != nil || block.Type != "text" || block.Text != fa.reply {
+		t.Fatalf("result = %s (isError=%v)", res.Content, res.IsError)
 	}
 	if fa.gotPrompt != "hi llm" {
-		t.Errorf("prompt forwarded = %q, want %q", fa.gotPrompt, "hi llm")
+		t.Errorf("prompt forwarded = %q", fa.gotPrompt)
+	}
+	if !strings.Contains(log.String(), "tool call ok") || !strings.Contains(log.String(), "tool=ask_llm") {
+		t.Errorf("log = %q", log.String())
 	}
 }
 
-func TestAskLLMHandler_RejectsEmptyPrompt(t *testing.T) {
-	cases := []string{
-		`{"prompt":""}`,
-		`{"prompt":"   "}`,
-		`{"prompt":"\t\n"}`,
-	}
-	for _, raw := range cases {
-		t.Run(raw, func(t *testing.T) {
-			h := AskLLMHandler(&fakeAsker{reply: "should not run"})
-			_, err := h(context.Background(), json.RawMessage(raw))
-			if err == nil {
-				t.Fatal("expected error, got nil")
-			}
-			if !errors.Is(err, toolerr.New(toolerr.CodeInvalidArguments, "")) {
-				t.Errorf("want CodeInvalidArguments, got %v", err)
-			}
-		})
-	}
-}
-
-func TestAskLLMHandler_RejectsMissingPrompt(t *testing.T) {
-	h := AskLLMHandler(&fakeAsker{})
-	_, err := h(context.Background(), json.RawMessage(`{}`))
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-	if !errors.Is(err, toolerr.New(toolerr.CodeInvalidArguments, "")) {
-		t.Errorf("want CodeInvalidArguments, got %v", err)
+// Every refusal, whole: an empty prompt is the handler's, the rest mcptool's.
+// None of them reaches the model.
+func TestRefusalsAreAnsweredWhole(t *testing.T) {
+	for _, tc := range []struct{ args, want string }{
+		{`{"prompt":""}`, `{"code":"invalid_arguments","message":"prompt must not be empty","details":{"argument":"prompt"}}`},
+		{`{"prompt":"   "}`, `{"code":"invalid_arguments","message":"prompt must not be empty","details":{"argument":"prompt"}}`},
+		{`{"prompt":"\t\n"}`, `{"code":"invalid_arguments","message":"prompt must not be empty","details":{"argument":"prompt"}}`},
+		{`{}`, `{"code":"missing_argument","message":"missing required argument \"prompt\"","details":{"argument":"prompt"}}`},
+		{`{"prompt":"x","extra":"oops"}`, `{"code":"invalid_arguments","message":"unknown argument \"extra\"","details":{"argument":"extra"}}`},
+		{`{"Prompt":"x"}`, `{"code":"invalid_arguments","message":"unknown argument \"Prompt\"","details":{"argument":"Prompt"}}`},
+		{`{"prompt":1}`, `{"code":"invalid_arguments","message":"argument \"prompt\" must be a string","details":{"argument":"prompt"}}`},
+	} {
+		asker := &fakeAsker{reply: "should not run"}
+		if text, isErr := call(t, asker, tc.args); !isErr || text != tc.want {
+			t.Errorf("%s:\n got %s\nwant %s", tc.args, text, tc.want)
+		}
+		if asker.gotPrompt != "" {
+			t.Errorf("%s: the model was asked %q", tc.args, asker.gotPrompt)
+		}
 	}
 }
 
-func TestAskLLMHandler_RejectsUnknownField(t *testing.T) {
-	// Strict decoding catches misspelled keys like "promot" instead of
-	// "prompt" so the user sees a real error rather than silently asking
-	// the model an empty question.
-	h := AskLLMHandler(&fakeAsker{})
-	_, err := h(context.Background(), json.RawMessage(`{"prompt":"x","extra":"oops"}`))
-	if err == nil {
-		t.Fatal("expected unknown-field error, got nil")
+// The model's failure keeps its code, message and details; an error with no
+// code is internal_error, its text as it is.
+func TestFailuresKeepTheirCode(t *testing.T) {
+	up := mcptool.NewError(toolerr.CodeUpstreamTimeout, "llm call exceeded per-request timeout").With("timeout_s", 180)
+	if text, isErr := call(t, &fakeAsker{err: up}, `{"prompt":"hi"}`); !isErr ||
+		text != `{"code":"upstream_timeout","message":"llm call exceeded per-request timeout","details":{"timeout_s":180}}` {
+		t.Errorf("upstream: %s", text)
 	}
-	if !errors.Is(err, toolerr.New(toolerr.CodeInvalidArguments, "")) {
-		t.Errorf("want CodeInvalidArguments, got %v", err)
-	}
-}
-
-// A declared name spelt in another case is not the declared one: the schema
-// is case-sensitive, encoding/json is not (organization ADR-021 §4), so
-// "Prompt" never reaches the model.
-func TestAskLLMHandler_RejectsADeclaredNameInAnotherCase(t *testing.T) {
-	asker := &fakeAsker{}
-	_, err := AskLLMHandler(asker)(context.Background(), json.RawMessage(`{"Prompt":"x"}`))
-	var te *toolerr.Error
-	if !errors.As(err, &te) || te.Code != toolerr.CodeInvalidArguments || !strings.Contains(te.Message, `"Prompt"`) {
-		t.Fatalf("err = %v, want invalid_arguments naming Prompt", err)
-	}
-	if asker.gotPrompt != "" {
-		t.Errorf("the model was asked %q", asker.gotPrompt)
+	if text, isErr := call(t, &fakeAsker{err: errors.New("disk <on> fire")}, `{"prompt":"hi"}`); !isErr ||
+		text != `{"code":"internal_error","message":"disk <on> fire"}` {
+		t.Errorf("unclassified: %s", text)
 	}
 }
 
-func TestAskLLMHandler_PropagatesAskerError(t *testing.T) {
-	want := toolerr.New(toolerr.CodeUpstreamError, "boom")
-	h := AskLLMHandler(&fakeAsker{err: want})
-	_, err := h(context.Background(), json.RawMessage(`{"prompt":"hi"}`))
-	if !errors.Is(err, toolerr.New(toolerr.CodeUpstreamError, "")) {
-		t.Errorf("want upstream_error, got %v", err)
-	}
+// ADR-030 §7: the server against the three probe clients, and ADR-021 §10's
+// schema contract (no tool returns a path).
+func TestTheProbesAndTheSchemaContract(t *testing.T) {
+	var log bytes.Buffer
+	tooltest.ProbeMatrix(t, serverOver(&fakeAsker{}, &log))
+	tooltest.SchemaContract(t, serverOver(&fakeAsker{}, &log)(t), tooltest.Contract{})
 }
 
 func TestAskLLMTool_Descriptor(t *testing.T) {

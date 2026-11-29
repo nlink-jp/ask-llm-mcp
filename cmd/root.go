@@ -12,17 +12,15 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/serve"
 	"github.com/spf13/cobra"
 
 	"github.com/nlink-jp/ask-llm-mcp/internal/config"
-	"github.com/nlink-jp/ask-llm-mcp/internal/mcpserver"
 	"github.com/nlink-jp/ask-llm-mcp/internal/openai"
 	"github.com/nlink-jp/ask-llm-mcp/internal/tools"
-	"github.com/nlink-jp/ask-llm-mcp/internal/transport"
 )
 
 // logLevel maps a level name to slog.Level; an unknown or empty value
@@ -92,9 +90,6 @@ func run(cmd *cobra.Command, args []string) error {
 		Level: logLevel(cfg.Log.Level),
 	}))
 
-	ctx, cancel := notifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer cancel()
-
 	client, err := openai.New(openai.Options{
 		BaseURL:      cfg.LLM.BaseURL,
 		APIKey:       cfg.LLM.APIKey,
@@ -115,26 +110,35 @@ func run(cmd *cobra.Command, args []string) error {
 		"auth", cfg.LLM.APIKey != "",
 		"request_timeout_s", cfg.LLM.RequestTimeout)
 
-	srv := newServer(transport.NewStdioTransport(serveStdin, serveStdout), logger, client)
-	// Serve returns nil for EOF and for a signal's cancellation.
-	return srv.Serve(ctx)
+	ms, err := newServer(logger, client)
+	if err != nil {
+		return err
+	}
+	// serve.Run cancels the server's ctx on SIGINT and SIGTERM (a test stands
+	// in for the signal through serve.NotifyContext) and returns nil for EOF
+	// and for a signal's cancellation.
+	return serve.Run(context.Background(), ms, serve.Options{Stdin: serveStdin, Stdout: serveStdout})
 }
 
-// notifyContext is signal.NotifyContext, and serveStdin and serveStdout the
-// process's streams; tests stand in for them.
+// serveStdin and serveStdout are the process's streams; tests stand in for
+// them (and for the signal, through serve.NotifyContext).
 var (
-	notifyContext           = signal.NotifyContext
-	serveStdin    io.Reader = os.Stdin
-	serveStdout   io.Writer = os.Stdout
+	serveStdin  io.Reader = os.Stdin
+	serveStdout io.Writer = os.Stdout
 )
 
 // newServer builds the MCP server that run serves. It is the only place in
 // this package that constructs one, so a test that drives it sees what the
 // binary answers.
-func newServer(tr *transport.StdioTransport, logger *slog.Logger, asker tools.Asker) *mcpserver.Server {
-	srv := mcpserver.New("ask-llm-mcp", serverVersion, tr, logger)
-	for _, r := range tools.Registry(asker) {
-		srv.RegisterTool(r.Tool, r.Handler)
+func newServer(logger *slog.Logger, asker tools.Asker) (*mcptool.Server, error) {
+	ms, err := mcptool.New(mcptool.Info{Name: "ask-llm-mcp", Version: serverVersion}, mcptool.Options{Logger: logger})
+	if err != nil {
+		return nil, err
 	}
-	return srv
+	for _, r := range tools.Registry(asker) {
+		if err := r.Register(ms, logger); err != nil {
+			return nil, err
+		}
+	}
+	return ms, nil
 }

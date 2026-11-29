@@ -96,8 +96,9 @@ ask_llm(prompt: string) -> text
 `reasoning_content` の reasoning も返しません。
 
 失敗時は構造化エラー `{code, message, details}`（`isError: true`）を
-返します。コード: `invalid_arguments` / `upstream_error` /
-`upstream_timeout` / `internal_error`。
+返します。コード: `invalid_arguments` / `missing_argument`（`details.argument` に
+引数の名前）/ `upstream_error` / `upstream_timeout` / `internal_error`。引数は厳格に
+読みます。未知の名前・大文字小文字の違う名前・型の誤りは、無視せず断ります。
 
 ## ビルド & テスト
 
