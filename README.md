@@ -102,6 +102,7 @@ Failures return a structured `{code, message, details}` error with
 argument in `details.argument`), `upstream_error`, `upstream_timeout`,
 `internal_error`. Arguments are decoded strictly: an unknown name, a name in
 another case or a wrong type is refused, never ignored.
+([ADR-0002](docs/en/adr/0002-tool-conventions-through-mcptool.md))
 
 ## Build & test
 

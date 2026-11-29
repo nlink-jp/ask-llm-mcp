@@ -24,6 +24,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     was plain text before and is now.
   - With several problems in one call, the first one reported may change
     (unknown → missing → type).
+  - A call refused while its arguments are read (missing, an unknown name,
+    a wrong type) is no longer in the per-call log, which records what
+    reaches the tool; it was logged as `tool call failed`.
 
 ### Fixed
 

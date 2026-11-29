@@ -75,7 +75,8 @@ are pointers (nil = omitted from the request).
   empty one the handler's `invalid_arguments`, naming it.
 - **Each call is logged** (`tool call begin` / `ok` / `failed` with
   latency) by `tools`' `answered`, at the same levels as before the move to
-  mcptool (whose own `LogCalls` is Debug only); keep it there.
+  mcptool (whose own `LogCalls` is Debug only); keep it there. A call
+  mcptool refuses while decoding never reaches it and is not logged.
 - **e2e retry cost**: the retry backoff is 2s–30s in production; tests set
   `Client.backoffBase/backoffMax` to 1ms to stay fast.
 - **Every tool schema is closed** (`additionalProperties: false`, organization
