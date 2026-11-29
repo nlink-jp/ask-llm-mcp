@@ -6,6 +6,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
 ### Changed
 
 - **The MCP tool runs on the organization's tool-conventions module,
