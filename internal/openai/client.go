@@ -149,8 +149,9 @@ type chatResponse struct {
 // Ask sends prompt to the configured endpoint and returns the response
 // text.
 //
-// Cancellation: the inbound ctx is the Cobra signal context, so
-// SIGINT/SIGTERM aborts any in-flight call. On top of that, the
+// Cancellation: the inbound ctx is the call's own, which ends when the
+// client cancels the call (notifications/cancelled) or when SIGINT/SIGTERM
+// stop the server (mcptool's serve.Run), so either aborts the call in flight. On top of that, the
 // per-call timeout from config is layered via context.WithTimeout so a
 // single hung upstream call can never block the MCP client forever.
 func (c *Client) Ask(ctx context.Context, prompt string) (string, error) {
@@ -229,7 +230,7 @@ func (c *Client) attempt(ctx context.Context, payload []byte) (string, bool, err
 		return "", true, mcptool.NewError(toolerr.CodeUpstreamError,
 			fmt.Sprintf("request to %s failed: %v (is the server running and reachable?)", c.baseURL, err))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxRespBytes))
 	// A body cut off by a cancellation is the cancellation, not a response
