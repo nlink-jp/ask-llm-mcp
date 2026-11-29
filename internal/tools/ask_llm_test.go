@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nlink-jp/mcp/client"
 	"github.com/nlink-jp/mcptool"
 	"github.com/nlink-jp/mcptool/tooltest"
 
@@ -29,7 +31,7 @@ func (f *fakeAsker) Ask(ctx context.Context, prompt string) (string, error) {
 // serverOver builds the MCP server cmd builds, over asker, logging into log.
 func serverOver(asker Asker, log *bytes.Buffer) tooltest.NewServer {
 	return func(t testing.TB) *mcptool.Server {
-		logger := slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelInfo}))
+		logger := slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 		ms, err := mcptool.New(mcptool.Info{Name: "ask-llm-mcp", Version: "test"}, mcptool.Options{Logger: logger})
 		if err != nil {
 			t.Fatal(err)
@@ -133,5 +135,63 @@ func TestAskLLMTool_Descriptor(t *testing.T) {
 	}
 	if schema["type"] != "object" {
 		t.Errorf("schema type = %v, want object", schema["type"])
+	}
+}
+
+// Each call the handler sees is logged: its start at Debug, its outcome at
+// Info with the latency — the answer's size when it succeeds, the error when
+// it fails. The prompt reaches the model exactly as sent.
+func TestEachCallIsLogged(t *testing.T) {
+	var log bytes.Buffer
+	fa := &fakeAsker{reply: "four"}
+	tooltest.Call(t, tooltest.Open(t, serverOver(fa, &log)), "ask_llm", `{"prompt":"  two plus two?  "}`)
+	if fa.gotPrompt != "  two plus two?  " {
+		t.Errorf("prompt forwarded = %q", fa.gotPrompt)
+	}
+	for _, want := range []string{"level=DEBUG msg=\"tool call begin\" tool=ask_llm", "level=INFO msg=\"tool call ok\" tool=ask_llm latency=", "bytes=4"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("log lacks %q:\n%s", want, log.String())
+		}
+	}
+	log.Reset()
+	up := mcptool.NewError(toolerr.CodeUpstreamError, "boom")
+	tooltest.Call(t, tooltest.Open(t, serverOver(&fakeAsker{err: up}, &log)), "ask_llm", `{"prompt":"hi"}`)
+	if !strings.Contains(log.String(), "level=INFO msg=\"tool call failed\" tool=ask_llm latency=") || !strings.Contains(log.String(), "err=\"upstream_error: boom\"") {
+		t.Errorf("a failed call is not logged as before:\n%s", log.String())
+	}
+}
+
+// blockingAsker waits for its ctx: the call's, which a cancellation ends.
+type blockingAsker struct{ ended chan error }
+
+func (b *blockingAsker) Ask(ctx context.Context, _ string) (string, error) {
+	select {
+	case <-ctx.Done():
+		b.ended <- ctx.Err()
+		return "", ctx.Err()
+	case <-time.After(5 * time.Second):
+		b.ended <- nil
+		return "late", nil
+	}
+}
+
+// notifications/cancelled reaches the model call: the ctx the asker gets is
+// the call's own, and it ends when the client cancels.
+func TestACancelledCallCancelsTheModelCall(t *testing.T) {
+	var log bytes.Buffer
+	b := &blockingAsker{ended: make(chan error, 1)}
+	cl := tooltest.OpenWith(t, serverOver(b, &log), client.Options{CancelNotice: true})
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	if _, err := cl.CallTool(ctx, "ask_llm", json.RawMessage(`{"prompt":"hi"}`), nil); err == nil {
+		t.Fatal("the cancelled call returned a result")
+	}
+	select {
+	case err := <-b.ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the model call ended with %v, want context.Canceled", err)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("the model call never ended")
 	}
 }
