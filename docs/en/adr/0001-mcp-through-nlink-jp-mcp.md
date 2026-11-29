@@ -21,6 +21,8 @@ recorded in asn-lookup's ADR-0001: Claude Code 2.1.311, gem-agent and lagent are
 
 ## Decision
 
+> Decisions 1 (`mcpserver` keeps its shape), 2 (the transport), 3 (`Workers`, `QueueDepth`, the logger) and the signal cancellation (`signal.NotifyContext`) are superseded by ADR-0002: the server runs through `mcptool.New` and mcptool's `serve.Run` (which takes the signals too), and `internal/mcpserver` and `internal/transport` are gone. mcptool decodes the arguments; an argument error names the argument in `details.argument`, and a missing `prompt` is `missing_argument` (the upstream failure codes stay). The options are mcptool's defaults with `run`'s logger, the same values.
+
 Follow the common policy (nlink-jp/mcp's `docs/en/server-migration.md`, v0.3.0), with these items for this
 repository:
 

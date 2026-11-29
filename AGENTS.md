@@ -34,9 +34,7 @@ Never `go build` directly — always `make build` (outputs to `dist/`).
 
 - `cmd/` — cobra root command (flat, no subcommand); wires the stdio server
 - `internal/config/` — TOML + env-var config (`[llm]` + `[log]`); strict decode
-- `internal/transport/` — holds stdin/stdout; framing is nlink-jp/mcp's
-- `internal/mcpserver/` — thin layer over nlink-jp/mcp's `server.ToolServer` (both MCP eras; ADR-0001)
-- `internal/toolerr/` — structured `{code, message, details}` errors
+- `internal/toolerr/` — the stable error codes; the type is `mcptool.Error` (ADR-0002)
 - `internal/openai/` — OpenAI-compatible HTTP client (implements `tools.Asker`)
 - `internal/tools/` — MCP tool handlers (`ask_llm.go`)
 - `e2e/` — `//go:build e2e` harness (dummy upstream server; hermetic)
@@ -67,19 +65,23 @@ are pointers (nil = omitted from the request).
   cancels the call's ctx, the request in flight stops, no retry follows,
   and the call gets no answer. Closing stdin is not a cancellation: at EOF
   every call that arrived is answered first.
-- **The MCP protocol is nlink-jp/mcp's** (ADR-0001, organization ADR-030
-  §6). Nothing outside the module handles `initialize` or
-  `server/discover`; the e2e harness opens the binary with the module's
-  `client`. An unknown tool is -32602 — the module's rule.
+- **The MCP protocol is nlink-jp/mcp's and the tool conventions are
+  nlink-jp/mcptool's** (ADR-0001, ADR-0002; organization ADR-030, ADR-031).
+  Nothing here handles `initialize` or `server/discover`, or decodes
+  arguments: each `Registration` adds its tool with `mcptool.Add`, and `run`
+  serves with `serve.Run`. Tests open the server through `tooltest`; the e2e
+  harness opens the binary with the module's `client`. An unknown tool is
+  -32602 — the module's rule. A `prompt` left out is `missing_argument`; an
+  empty one the handler's `invalid_arguments`, naming it.
 - **Each call is logged** (`tool call begin` / `ok` / `failed` with
-  latency) by `internal/mcpserver`'s `call`; keep it there when the layer
-  changes.
+  latency) by `tools`' `answered`, at the same levels as before the move to
+  mcptool (whose own `LogCalls` is Debug only); keep it there.
 - **e2e retry cost**: the retry backoff is 2s–30s in production; tests set
   `Client.backoffBase/backoffMax` to 1ms to stay fast.
 - **Every tool schema is closed** (`additionalProperties: false`, organization
   ADR-021 §10), and both halves of the contract are real: the schema stops a
-  mistyped argument at a validating client, the handler's
-  `DisallowUnknownFields` stops it at the server. `ask_llm` already set the
+  mistyped argument at a validating client, mcptool's decoding stops it at
+  the server. `ask_llm` already set the
   key; `TestEveryToolSchemaIsClosed` is what keeps it set and what covers the
   next tool.
 - **`tools.Registry` is the single registration list.** `cmd` registers from
