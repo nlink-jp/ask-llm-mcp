@@ -13,7 +13,8 @@ Generalized from `ask-gemini-mcp`: the MCP skeleton is shared; the
 backend is unified on the OpenAI-compatible protocol, so there is **no
 genai / Google Cloud dependency**. Dependencies: `cobra`, `nlink-jp/toml`
 (strict: an unknown key is an error), `nlink-jp/nlk` (backoff), `nlink-jp/mcp`
-(the MCP protocol, both eras; ADR-0001).
+(the MCP protocol, both eras; ADR-0001) and `nlink-jp/mcptool` (the tool
+conventions; ADR-0002).
 
 ## Build & test
 
